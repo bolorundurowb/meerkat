@@ -85,15 +85,6 @@ Comprehensive guides, API examples, and architecture documentation are available
 - [**Architecture**](https://bolorundurowb.github.io/meerkat/architecture/) — Design goals, runtime model, and request flows.
 - [**Breaking Changes**](https://bolorundurowb.github.io/meerkat/breaking-changes/) — Release notes and upgrade guides.
 
-### Running Docs Locally
-
-To preview documentation locally:
-
-```bash
-pip install -r requirements-docs.txt
-mkdocs serve
-```
-
 ---
 
 ## Contributing

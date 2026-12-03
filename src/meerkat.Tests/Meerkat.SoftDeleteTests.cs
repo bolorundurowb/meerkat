@@ -1,6 +1,8 @@
 using System;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
+using MongoDB.Bson.Serialization.Attributes;
+using meerkat.Serialization;
 using MongoDB.Driver;
 using OmniAssert;
 using Xunit;
@@ -145,7 +147,44 @@ public class MeerkatSoftDeleteTests
     private class AdoptedEntity : LegacyEntity;
 
     [Attributes.Collection(SoftDelete = true)]
+    [BsonKnownTypes(typeof(DerivedManagedEntity))]
     private class ManagedEntity : Schema<string>;
+
+    private sealed class DerivedManagedEntity : ManagedEntity;
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class OffsetEntity : Schema<string>
+    {
+        [BsonSerializer(typeof(UtcNullableDateTimeOffsetSerializer))]
+        public new DateTimeOffset? DeletedAt { get; set; }
+    }
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class NonSchemaEntity;
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class GenericEntity<T> : Schema<string>;
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class LocalDateEntity : Schema<string>
+    {
+        [BsonDateTimeOptions(Kind = DateTimeKind.Local)]
+        public new DateTime? DeletedAt { get; set; }
+    }
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class DateOnlyEntity : Schema<string>
+    {
+        [BsonDateTimeOptions(DateOnly = true)]
+        public new DateTime? DeletedAt { get; set; }
+    }
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class StringDateEntity : Schema<string>
+    {
+        [BsonDateTimeOptions(Representation = BsonType.String)]
+        public new DateTime? DeletedAt { get; set; }
+    }
 
     [Attributes.Collection(SoftDelete = true)]
     private class IncompatibleEntity : Schema<string>
@@ -182,10 +221,14 @@ public class MeerkatSoftDeleteTests
         Assert.False(model.IsDeleted);
     }
 
-    [Fact]
-    public void SoftDelete_RejectsAnIncompatibleExistingMapping()
+    [Theory]
+    [InlineData(typeof(IncompatibleEntity))]
+    [InlineData(typeof(LocalDateEntity))]
+    [InlineData(typeof(DateOnlyEntity))]
+    [InlineData(typeof(StringDateEntity))]
+    public void SoftDelete_RejectsAnIncompatibleExistingMapping(Type modelType)
     {
-        var error = Assert.Throws<BsonSerializationException>(() => BsonSerializer.LookupSerializer<IncompatibleEntity>());
+        var error = Assert.Throws<BsonSerializationException>(() => BsonSerializer.LookupSerializer(modelType));
         Assert.Contains("writable nullable timestamp", error.Message);
     }
 
@@ -203,5 +246,99 @@ public class MeerkatSoftDeleteTests
         Assert.True(restored.IsDeleted);
         Assert.Equal(model.DeletedAt!.Value.ToUnixTimeMilliseconds(),
             restored.DeletedAt!.Value.ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
+    public void SoftDelete_RoundTripsDerivedModelsThroughTheirBaseType()
+    {
+        var model = new DerivedManagedEntity { Id = "derived" };
+        model.MarkDeleted();
+
+        var document = model.ToBsonDocument<ManagedEntity>();
+        var restored = Assert.IsType<DerivedManagedEntity>(BsonSerializer.Deserialize<ManagedEntity>(document));
+
+        Assert.Equal(model.Id, restored.Id);
+        Assert.Equal(model.DeletedAt!.Value.ToUnixTimeMilliseconds(),
+            restored.DeletedAt!.Value.ToUnixTimeMilliseconds());
+    }
+
+    [Fact]
+    public void SoftDelete_ReadsAndUpdatesAnExistingOffsetMapping()
+    {
+        var timestamp = new DateTimeOffset(2025, 1, 1, 12, 0, 0, TimeSpan.FromHours(2));
+        var model = new OffsetEntity { Id = "offset", DeletedAt = timestamp };
+        Schema<string> schema = model;
+        var restored = BsonSerializer.Deserialize<OffsetEntity>(model.ToBsonDocument());
+
+        Assert.Equal(timestamp.UtcDateTime, schema.DeletedAt!.Value.DateTime);
+        Assert.Equal(TimeSpan.Zero, schema.DeletedAt.Value.Offset);
+        Assert.Equal(timestamp.ToUniversalTime(), restored.DeletedAt);
+
+        model.MarkDeleted();
+        Assert.Equal(schema.DeletedAt, model.DeletedAt);
+        Assert.NotEqual(timestamp, model.DeletedAt);
+        model.MarkRestored();
+        Assert.Null(model.DeletedAt);
+    }
+
+    [Fact]
+    public void SoftDelete_ExposesTheBsonFieldForTypedFilters()
+    {
+        var registry = BsonSerializer.SerializerRegistry;
+        var serializer = registry.GetSerializer<ManagedEntity>();
+        var timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var rendered = Builders<ManagedEntity>.Filter.Eq(model => model.DeletedAt, timestamp)
+            .Render(new RenderArgs<ManagedEntity>(serializer, registry));
+
+        Assert.Equal(new BsonDocument("DeletedAt", new BsonDateTime(timestamp.UtcDateTime)), rendered);
+        Assert.False(((IBsonDocumentSerializer)serializer).TryGetMemberSerializationInfo("Unknown", out _));
+    }
+
+    [Fact]
+    public void SoftDelete_PreservesTheMongoDbDocumentId()
+    {
+        var serializer = Assert.IsAssignableFrom<IBsonIdProvider>(BsonSerializer.LookupSerializer<ManagedEntity>());
+        var model = new ManagedEntity();
+
+        serializer.SetDocumentId(model, "assigned");
+
+        Assert.True(serializer.GetDocumentId(model, out var id, out var nominalType, out _));
+        Assert.Equal("assigned", model.Id);
+        Assert.Equal(model.Id, id);
+        Assert.Equal(typeof(string), nominalType);
+    }
+
+    [Fact]
+    public void SoftDelete_IgnoresUnsupportedTypes()
+    {
+        var provider = new SoftDeleteSerializationProvider();
+
+        Assert.Null(provider.GetSerializer(typeof(NonSchemaEntity)));
+        Assert.Null(provider.GetSerializer(typeof(GenericEntity<>)));
+        Assert.IsAssignableFrom<IBsonDocumentSerializer>(provider.GetSerializer(typeof(GenericEntity<int>)));
+    }
+
+    [Fact]
+    public void SoftDelete_UsesTheMongoDbDiscriminatorWhenStoredAsAnObject()
+    {
+        var model = new ManagedEntity { Id = "boxed" };
+        model.MarkDeleted();
+
+        BsonClassMap.RegisterClassMap<ObjectContainer>(map =>
+        {
+            map.AutoMap();
+            map.GetMemberMap(container => container.Value).SetSerializer(
+                new MongoDB.Bson.Serialization.Serializers.ObjectSerializer(type => type == typeof(ManagedEntity)));
+        });
+        var document = new ObjectContainer { Value = model }.ToBsonDocument();
+        var restored = Assert.IsType<ManagedEntity>(BsonSerializer.Deserialize<ObjectContainer>(document).Value);
+
+        Assert.Equal(model.Id, restored.Id);
+        Assert.True(restored.IsDeleted);
+    }
+
+    private class ObjectContainer
+    {
+        public object? Value { get; set; }
     }
 }

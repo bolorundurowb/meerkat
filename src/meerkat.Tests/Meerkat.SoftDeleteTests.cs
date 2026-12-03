@@ -4,6 +4,7 @@ using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 using OmniAssert;
 using Xunit;
+using Assert = Xunit.Assert;
 
 namespace meerkat.Tests;
 
@@ -133,5 +134,74 @@ public class MeerkatSoftDeleteTests
         rendered.Contains("$set").Must().BeTrue();
         var setDoc = rendered["$set"].AsBsonDocument;
         setDoc.Contains("UpdatedAt").Must().BeTrue();
+    }
+
+    private class LegacyEntity : Schema<string>
+    {
+        public new DateTime? DeletedAt { get; set; }
+    }
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class AdoptedEntity : LegacyEntity;
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class ManagedEntity : Schema<string>;
+
+    [Attributes.Collection(SoftDelete = true)]
+    private class IncompatibleEntity : Schema<string>
+    {
+        public new string? DeletedAt { get; set; }
+    }
+
+    [Fact]
+    public void LegacyDeletedAt_RoundTripsWithoutEnablingSoftDelete()
+    {
+        var timestamp = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var document = new BsonDocument { { "_id", "legacy" }, { "DeletedAt", timestamp } };
+
+        var model = BsonSerializer.Deserialize<LegacyEntity>(document);
+
+        Assert.Equal(timestamp, model.DeletedAt);
+        Assert.False(model.IsDeleted);
+        Assert.Equal(document["DeletedAt"], model.ToBsonDocument()["DeletedAt"]);
+    }
+
+    [Fact]
+    public void SoftDelete_AdoptsExistingBsonDateMapping()
+    {
+        var timestamp = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var model = BsonSerializer.Deserialize<AdoptedEntity>(
+            new BsonDocument { { "_id", "legacy" }, { "DeletedAt", timestamp } });
+
+        Assert.True(model.IsDeleted);
+        Assert.Equal(timestamp, model.DeletedAt);
+        Assert.Equal(BsonType.DateTime, model.ToBsonDocument()["DeletedAt"].BsonType);
+
+        model.MarkRestored();
+        Assert.Null(model.DeletedAt);
+        Assert.False(model.IsDeleted);
+    }
+
+    [Fact]
+    public void SoftDelete_RejectsAnIncompatibleExistingMapping()
+    {
+        var error = Assert.Throws<BsonSerializationException>(() => BsonSerializer.LookupSerializer<IncompatibleEntity>());
+        Assert.Contains("writable nullable timestamp", error.Message);
+    }
+
+    [Fact]
+    public void SoftDelete_RoundTripsTheExistingBsonDateFormat()
+    {
+        var model = new ManagedEntity { Id = "managed" };
+        Assert.False(model.ToBsonDocument().Contains("DeletedAt"));
+
+        model.MarkDeleted();
+        var document = model.ToBsonDocument();
+        var restored = BsonSerializer.Deserialize<ManagedEntity>(document);
+
+        Assert.Equal(BsonType.DateTime, document["DeletedAt"].BsonType);
+        Assert.True(restored.IsDeleted);
+        Assert.Equal(model.DeletedAt!.Value.ToUnixTimeMilliseconds(),
+            restored.DeletedAt!.Value.ToUnixTimeMilliseconds());
     }
 }

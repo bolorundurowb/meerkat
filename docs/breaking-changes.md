@@ -1,10 +1,18 @@
-# Breaking Changes & Release Notes
+﻿# Breaking Changes & Release Notes
 
 This page details major release changes and migration guidance across Meerkat versions.
 
 ---
 
 ## v3.0.0
+
+### Upgrading models with an existing `DeletedAt` field
+
+Models that leave soft delete disabled keep their own `DeletedAt` mapping.
+When soft delete is enabled, Meerkat reuses an existing writable nullable UTC date mapping
+if it stores dates as BSON DateTime and accepts missing and null values.
+Meerkat reports adoption through `System.Diagnostics.Trace` and rejects incompatible mappings.
+Existing non-null values are treated as deleted as soon as the model opts in.
 
 ### Key Enhancements & Changes
 

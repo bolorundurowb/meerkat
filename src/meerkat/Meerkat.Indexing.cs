@@ -152,11 +152,10 @@ public static partial class Meerkat
         if (!type.ShouldSoftDelete())
             return new List<CreateIndexModel<TSchema>>();
 
-        var field = new StringFieldDefinition<TSchema>(nameof(Schema<string>.DeletedAt));
-        var definition = new IndexKeysDefinitionBuilder<TSchema>().Ascending(field);
+        var field = new BsonDocumentIndexKeysDefinition<TSchema>(new BsonDocument(SoftDeleteField, 1));
         return new List<CreateIndexModel<TSchema>>
         {
-            new(definition, new CreateIndexOptions { Name = "deleted_at_idx" })
+            new(field, new CreateIndexOptions { Name = "deleted_at_idx" })
         };
     }
 

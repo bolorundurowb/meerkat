@@ -4,7 +4,7 @@ This page details major release changes and migration guidance across Meerkat ve
 
 ---
 
-## v3.0.0
+## v3.1.0
 
 ### Upgrading models with an existing `DeletedAt` field
 
@@ -13,6 +13,10 @@ When soft delete is enabled, Meerkat reuses an existing writable nullable UTC da
 if it stores dates as BSON DateTime and accepts missing and null values.
 Meerkat reports adoption through `System.Diagnostics.Trace` and rejects incompatible mappings.
 Existing non-null values are treated as deleted as soon as the model opts in.
+
+---
+
+## v3.0.0
 
 ### Key Enhancements & Changes
 

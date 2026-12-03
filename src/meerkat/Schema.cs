@@ -8,6 +8,7 @@ using meerkat.Constants;
 using meerkat.Exceptions;
 using meerkat.Extensions;
 using meerkat.Serialization;
+using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 
@@ -40,9 +41,22 @@ public abstract class Schema<TId> where TId : IEquatable<TId>
     /// Gets the timestamp indicating when the document was soft-deleted.
     /// Null when the document is active. Persisted as a UTC BSON DateTime.
     /// </summary>
-    [BsonIgnoreIfNull]
-    [BsonSerializer(typeof(UtcNullableDateTimeOffsetSerializer))]
-    public DateTimeOffset? DeletedAt { get; private set; }
+    [BsonIgnore]
+    public DateTimeOffset? DeletedAt
+    {
+        get => GetSoftDeleteSerializer() is { } serializer ? serializer.GetDeletedAt(this, _deletedAt) : _deletedAt;
+        internal set
+        {
+            _deletedAt = value;
+            GetSoftDeleteSerializer()?.SetDeletedAt(this, value);
+        }
+    }
+
+    private DateTimeOffset? _deletedAt;
+
+    private ISoftDeleteSerializer? GetSoftDeleteSerializer() => GetType().ShouldSoftDelete()
+        ? BsonSerializer.LookupSerializer(GetType()) as ISoftDeleteSerializer
+        : null;
 
     /// <summary>
     /// Gets a value indicating whether the document has been soft-deleted.

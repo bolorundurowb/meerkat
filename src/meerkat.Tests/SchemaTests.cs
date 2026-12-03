@@ -1,4 +1,4 @@
-using meerkat.Attributes;
+﻿using meerkat.Attributes;
 using meerkat.Exceptions;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -418,13 +418,12 @@ public class SchemaTests
     }
 
     [Fact]
-    public void DeletedAt_ShouldSerialiseAsBsonDateTime_AndOmitIsDeleted()
+    public void SoftDeleteFields_ShouldNotBeSerialized_WhenSoftDeleteIsDisabled()
     {
         var entity = new SaveTestEntity { Id = "123" };
         entity.MarkDeleted();
         var document = entity.ToBsonDocument();
-        document.Contains("DeletedAt").Must().BeTrue();
-        document["DeletedAt"].BsonType.Must().Be(BsonType.DateTime);
+        document.Contains("DeletedAt").Must().BeFalse();
         document.Contains("IsDeleted").Must().BeFalse();
     }
 

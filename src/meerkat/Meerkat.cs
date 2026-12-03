@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using meerkat.Extensions;
 using MongoDB.Driver;
+using MongoDB.Driver.Linq;
 using UriCredentialParser;
 
 namespace meerkat;
@@ -71,7 +72,10 @@ public static partial class Meerkat
         var session = CurrentSession.Value;
         var query = session == null ? collection.AsQueryable() : collection.AsQueryable(session);
         if (typeof(TSchema).ShouldSoftDelete() && !includeDeleted)
-            query = query.Where(x => x.DeletedAt == null);
+        {
+            var filter = ApplySoftDeleteFilter<TSchema, TId>(null!);
+            query = query.Where(_ => filter.Inject());
+        }
 
         return query;
     }

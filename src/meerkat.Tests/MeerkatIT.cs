@@ -210,6 +210,8 @@ public class MeerkatSoftDeleteIT
         foundDeleted.IsDeleted.Must().BeTrue();
         foundDeleted.DeletedAt.Must().NotBeNull();
 
+        Meerkat.Query<IntegrationSoftDeleteDoc, ObjectId>().Any(x => x.Id == doc.Id).Must().BeFalse();
+
         var includingDeleted = Meerkat.Query<IntegrationSoftDeleteDoc, ObjectId>(includeDeleted: true)
             .Where(x => x.Id == doc.Id)
             .ToList();

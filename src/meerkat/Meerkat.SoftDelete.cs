@@ -1,12 +1,14 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using meerkat.Extensions;
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 namespace meerkat;
 
 public static partial class Meerkat
 {
+    internal const string SoftDeleteField = nameof(Schema<string>.DeletedAt);
     /// <summary>
     /// Applies the not-deleted filter when the schema uses soft delete and <paramref name="includeDeleted"/> is false.
     /// </summary>
@@ -17,7 +19,7 @@ public static partial class Meerkat
         if (!typeof(TSchema).ShouldSoftDelete() || includeDeleted)
             return filter ?? FilterDefinition<TSchema>.Empty;
 
-        var notDeleted = Builders<TSchema>.Filter.Eq(x => x.DeletedAt, null);
+        var notDeleted = new BsonDocumentFilterDefinition<TSchema>(new BsonDocument(SoftDeleteField, BsonNull.Value));
         if (filter == null)
             return notDeleted;
 
@@ -30,7 +32,8 @@ public static partial class Meerkat
         var type = runtimeType ?? typeof(TSchema);
         var updates = new List<UpdateDefinition<TSchema>>
         {
-            Builders<TSchema>.Update.Set(x => x.DeletedAt, DateTimeOffset.UtcNow)
+            new BsonDocumentUpdateDefinition<TSchema>(new BsonDocument("$set",
+                new BsonDocument(SoftDeleteField, new BsonDateTime(DateTime.UtcNow))))
         };
 
         if (type.ShouldTrackTimestamps())
@@ -45,7 +48,7 @@ public static partial class Meerkat
         var type = runtimeType ?? typeof(TSchema);
         var updates = new List<UpdateDefinition<TSchema>>
         {
-            Builders<TSchema>.Update.Unset(x => x.DeletedAt)
+            new BsonDocumentUpdateDefinition<TSchema>(new BsonDocument("$unset", new BsonDocument(SoftDeleteField, 1)))
         };
 
         if (type.ShouldTrackTimestamps())
